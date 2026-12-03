@@ -1,0 +1,13 @@
+services:
+  xray-inspector:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: xray-subscription-inspector
+    ports:
+      - "3001:3001"
+    environment:
+      - NODE_ENV=production
+      - HOST=0.0.0.0
+      - PORT=3001
+    restart: unless-stopped
