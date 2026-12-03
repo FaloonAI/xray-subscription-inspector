@@ -2,11 +2,16 @@ import dns from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import { gunzip, inflate } from 'node:zlib';
 import type { RedirectHop, SubscriptionFetchOptions, SubscriptionFetchResult } from './types.js';
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024; // 10 MB
 const DEFAULT_MAX_REDIRECTS = 5;
+const MANAGED_REQUEST_HEADERS = new Set([
+  'accept-encoding', 'connection', 'content-length', 'expect', 'host', 'keep-alive',
+  'proxy-authorization', 'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade',
+]);
 
 function ipv4ToInt(ip: string): number {
   const parts = ip.split('.').map(Number);
@@ -162,13 +167,32 @@ function singleRequest(
             if (v === undefined) continue;
             normalizedHeaders[k] = Array.isArray(v) ? v.join(', ') : v;
           }
-          const buf = Buffer.concat(chunks);
-          resolve({
-            status: res.statusCode ?? 0,
-            statusText: res.statusMessage ?? '',
-            headers: normalizedHeaders,
-            body: buf.toString('utf8'),
-            byteLength: totalBytes,
+          const finish = (body: Buffer) => {
+            resolve({
+              status: res.statusCode ?? 0,
+              statusText: res.statusMessage ?? '',
+              headers: normalizedHeaders,
+              body: body.toString('utf8'),
+              byteLength: totalBytes,
+            });
+          };
+          const body = Buffer.concat(chunks);
+          const encoding = normalizedHeaders['content-encoding']?.trim().toLowerCase();
+          if (!encoding || encoding === 'identity' || body.length === 0) {
+            finish(body);
+            return;
+          }
+          const decompress = encoding === 'gzip' ? gunzip : encoding === 'deflate' ? inflate : undefined;
+          if (!decompress) {
+            reject(new Error('Unsupported response Content-Encoding.'));
+            return;
+          }
+          decompress(body, { maxOutputLength: maxBytes }, (err, decoded) => {
+            if (err) {
+              reject(new Error('Could not decompress the subscription response within the size limit.', { cause: err }));
+              return;
+            }
+            finish(decoded);
           });
         });
 
@@ -220,23 +244,35 @@ export async function fetchSubscription(
     };
   }
 
-  const reqHeaders: Record<string, string> = {
-    Accept: 'application/json, text/plain, */*',
-    'User-Agent': options.userAgent?.trim() || 'XraySubscriptionInspector/1.0',
-    ...(options.extraHeaders ?? {}),
+  const defaultHeaders = {
+    accept: 'application/json, text/plain, */*',
+    'accept-encoding': 'gzip, deflate',
+    'user-agent': options.userAgent?.trim() || 'XraySubscriptionInspector/1.0',
   };
+  const reqHeaders = new Map(Object.entries(defaultHeaders));
+  const originalOrigin = currentUrl.origin;
 
   if (options.hwid?.trim()) {
-    reqHeaders['x-hwid'] = options.hwid.trim();
+    reqHeaders.set('x-hwid', options.hwid.trim());
   }
   if (options.deviceOs?.trim()) {
-    reqHeaders['x-device-os'] = options.deviceOs.trim();
+    reqHeaders.set('x-device-os', options.deviceOs.trim());
   }
 
   try {
+    for (const [name, value] of Object.entries(options.extraHeaders ?? {})) {
+      const key = name.toLowerCase();
+      if (MANAGED_REQUEST_HEADERS.has(key) || key.startsWith(':')) continue;
+      http.validateHeaderName(key);
+      http.validateHeaderValue(key, value);
+      reqHeaders.set(key, value);
+    }
+
+    const subscriptionHeaders = Object.fromEntries(reqHeaders);
+    let headers = subscriptionHeaders;
     for (let hop = 0; hop <= maxRedirects; hop++) {
       const pinned = await resolveAndValidateHost(currentUrl.hostname);
-      const res = await singleRequest(currentUrl, pinned, reqHeaders, timeoutMs, maxBytes);
+      const res = await singleRequest(currentUrl, pinned, headers, timeoutMs, maxBytes);
 
       const isRedirect = res.status >= 300 && res.status < 400 && Boolean(res.headers.location);
       if (isRedirect) {
@@ -278,6 +314,7 @@ export async function fetchSubscription(
           to: nextUrl.toString(),
           status: res.status,
         });
+        if (nextUrl.origin !== originalOrigin) headers = defaultHeaders;
         currentUrl = nextUrl;
         continue;
       }

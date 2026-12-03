@@ -97,6 +97,7 @@ export default function App() {
   const [userAgent, setUserAgent] = useState('Happ/1.0');
   const [hwid, setHwid] = useState('');
   const [deviceOs, setDeviceOs] = useState('');
+  const [requestHeaders, setRequestHeaders] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -123,12 +124,27 @@ export default function App() {
     setLoading(true);
     setError(null);
     try {
+      const extraHeaders = new Map<string, string>();
+      if (inputType !== 'file' && inputType !== 'text' && /^(https?:\/\/|incy:\/\/)/i.test(target)) {
+        for (const [index, rawLine] of requestHeaders.split(/\r?\n/).entries()) {
+          const line = rawLine.trim();
+          if (!line || line.startsWith(':')) continue;
+          const header = /^([!#$%&'*+.^_`|~0-9A-Za-z-]+):[ \t]*(.*)$/.exec(line);
+          if (!header) throw new Error(`Invalid request header on line ${index + 1}. Use Name: value.`);
+          const [, name, value] = header;
+          const key = name.toLowerCase();
+          if (extraHeaders.has(key)) throw new Error(`Duplicate request header on line ${index + 1}.`);
+          extraHeaders.set(key, value);
+        }
+      }
+
       const inspected = await inspectSubscriptionApi({
         input: target,
         inputType,
         userAgent: userAgent.trim() || undefined,
         hwid: hwid.trim() || undefined,
         deviceOs: deviceOs.trim() || undefined,
+        extraHeaders: extraHeaders.size ? Object.fromEntries(extraHeaders) : undefined,
         activeConfigIndex,
       });
       setResult(inspected);
@@ -308,6 +324,25 @@ export default function App() {
                       className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-xs"
                     />
                   </div>
+                </div>
+
+                <div>
+                  <label htmlFor="request-headers" className="block text-xs font-medium text-slate-500 mb-1">
+                    Request headers (optional)
+                  </label>
+                  <textarea
+                    id="request-headers"
+                    rows={4}
+                    value={requestHeaders}
+                    onChange={(e) => setRequestHeaders(e.target.value)}
+                    placeholder={'User-Agent: NEIX/0.5.7/Windows\nx-device-os: Windows\nx-ver-os: 11'}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3 text-xs font-mono"
+                  />
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    Paste request headers from HTTP Debugger, one Name: value per line. Pasted values override
+                    matching fields above. Inspector sets transport headers such as Host and Accept-Encoding.
+                    Pasted headers are not forwarded after a redirect to another origin.
+                  </p>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">

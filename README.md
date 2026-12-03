@@ -64,6 +64,21 @@ node apps/server/dist/index.js
 
 Open `http://localhost:3001` in your browser.
 
+### Inspect a Subscription with Client Request Headers
+
+If your provider selects a subscription format based on request headers, open **Subscription**, enter the URL, and paste the relevant headers from a successful request into **Request headers**, one `Name: value` per line. For example:
+
+```http
+User-Agent: Happ/4.0/Windows
+X-App-Version: 4.0
+X-Device-OS: Windows
+Accept-Language: ru-RU,en
+```
+
+Use the values from your own request. Pasted headers override the matching form fields. Omit the `GET` line, `Host`, `Connection`, and `Accept-Encoding`; Inspector manages the HTTP request and automatically decodes `gzip` and `deflate` responses within the response size limit. Pasted headers stay on the original origin and are dropped when the request redirects to a different origin.
+
+If the provider returns a complete client Xray JSON, Inspector classifies it as `full_xray_json`. The original Remnawave admin template is a separate artifact.
+
 ### Docker Compose
 
 ```bash

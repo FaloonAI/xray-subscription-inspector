@@ -6,6 +6,7 @@ export interface InspectPayload {
   userAgent?: string;
   hwid?: string;
   deviceOs?: string;
+  extraHeaders?: Record<string, string>;
   activeConfigIndex?: number;
 }
 
